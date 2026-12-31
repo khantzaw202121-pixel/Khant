@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>@halilcolak.dev — Daisy Bouquet ASCII</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #08080a;
+      color: #f5f0e6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      font-size: 11px;
+      line-height: 1.35;
+      pointer-events: none;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.85);
+    }
+    .hud .user { color: #f5f0e6; font-weight: 700; }
+    .hud .dim { color: rgba(245, 240, 230, 0.72); }
+    .controls {
+      position: fixed;
+      right: 12px;
+      top: 12px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      background: rgba(12, 12, 16, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 6px 8px;
+      border-radius: 8px;
+      backdrop-filter: blur(6px);
+      font-size: 11px;
+    }
+    .controls.hidden { display: none; }
+    button, label {
+      color: #f5f0e6;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 6px;
+      padding: 4px 7px;
+      cursor: pointer;
+    }
+    label { display: inline-flex; align-items: center; gap: 5px; cursor: default; }
+    input[type="range"] { width: 64px; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <div class="hud">
+    <div class="user">@halilcolak.dev</div>
+    <div class="dim" id="hudStatus">bloom 100%   daylight 100%</div>
+    <div class="dim" id="hudLetters">letters 0</div>
+  </div>
+
+  <div class="controls" id="controls">
+    <button id="togglePlay">Pause</button>
+    <button id="replay">Replay</button>
+    <button id="snap">PNG</button>
+    <button id="hideUi">Hide UI</button>
+    <label>Cell <input id="cellRange" type="range" min="2" max="12" value="3" /></label>
+    <label>Bloom <input id="bloomRange" type="range" min="0" max="150" value="100" /></label>
+    <label>Day <input id="dayRange" type="range" min="20" max="100" value="100" /></label>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const hudStatus = document.getElementById("hudStatus");
+    const hudLetters = document.getElementById("hudLetters");
+    const controls = document.getElementById("controls");
+
+    const cellRange = document.getElementById("cellRange");
+    const bloomRange = document.getElementById("bloomRange");
+    const dayRange = document.getElementById("dayRange");
+
+    let playing = true;
+    let t0 = performance.now();
+    let elapsed = 0;
+
+    const WORDS = ["DAISY", "STEM", "GOLD", "SILK", "GLOW", "STAR"];
+    const EDGE_CHARS = " .:-=+*#%@";
+
+    function smoothstep(e0, e1, x) {
+      const t = Math.max(0, Math.min(1, (x - e0) / Math.max(e1 - e0, 1e-6)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    const off = document.createElement("canvas");
+    const offCtx = off.getContext("2d");
+
+    const FLOWERS = [
+      { x: 0.00, y: -0.26, r: 0.145, p: 16, s: 0.00 },
+      { x: -0.17, y: -0.18, r: 0.125, p: 14, s: 0.12 },
+      { x: 0.17, y: -0.17, r: 0.130, p: 15, s: 0.18 },
+      { x: -0.25, y: -0.02, r: 0.115, p: 13, s: 0.28 },
+      { x: 0.25, y: -0.01, r: 0.115, p: 13, s: 0.34 },
+      { x: -0.10, y: -0.06, r: 0.120, p: 14, s: 0.40 },
+      { x: 0.11, y: -0.05, r: 0.120, p: 14, s: 0.46 },
+      { x: 0.00, y: -0.13, r: 0.110, p: 12, s: 0.52 },
+    ];
+
+    function renderScene(progress, daylight) {
+      const w = Math.max(120, Math.floor(window.innerWidth / 4));
+      const h = Math.max(160, Math.floor(window.innerHeight / 4));
+      off.width = w;
+      off.height = h;
+
+      offCtx.fillStyle = "#08080a";
+      offCtx.fillRect(0, 0, w, h);
+
+      const minDim = Math.min(w, h);
+      const cx = w * 0.5;
+      const cy = h * 0.52;
+
+      // Stems
+      offCtx.lineCap = "round";
+      for (let i = -4; i <= 4; i++) {
+        const spread = i * minDim * 0.035;
+        const grad = offCtx.createLinearGradient(cx, cy, cx + spread, h * 0.94);
+        grad.addColorStop(0, "#3b5e24");
+        grad.addColorStop(1, "#1e3313");
+        offCtx.strokeStyle = grad;
+        offCtx.lineWidth = Math.max(2, minDim * 0.014);
+        offCtx.beginPath();
+        offCtx.moveTo(cx + i * minDim * 0.015, cy - minDim * 0.04);
+        offCtx.quadraticCurveTo(cx + spread * 0.5, cy + minDim * 0.22, cx + spread, h * 0.94);
+        offCtx.stroke();
+      }
+
+      // Ribbon bow
+      const ry = cy + minDim * 0.18;
+      offCtx.fillStyle = "#d9aa62";
+      offCtx.beginPath();
+      offCtx.ellipse(cx - minDim * 0.09, ry, minDim * 0.085, minDim * 0.045, -0.25, 0, Math.PI * 2);
+      offCtx.ellipse(cx + minDim * 0.09, ry, minDim * 0.085, minDim * 0.045, 0.25, 0, Math.PI * 2);
+      offCtx.fill();
+
+      offCtx.strokeStyle = "#e3ba78";
+      offCtx.lineWidth = Math.max(2, minDim * 0.018);
+      offCtx.beginPath();
+      offCtx.moveTo(cx - minDim * 0.02, ry + minDim * 0.02);
+      offCtx.lineTo(cx - minDim * 0.13, ry + minDim * 0.22);
+      offCtx.moveTo(cx + minDim * 0.02, ry + minDim * 0.02);
+      offCtx.lineTo(cx + minDim * 0.13, ry + minDim * 0.22);
+      offCtx.stroke();
+
+      // Daisy heads
+      for (const f of FLOWERS) {
+        const local = smoothstep(f.s, Math.min(1, f.s + 0.45), progress);
+        if (local <= 0.01) continue;
+        const fx = cx + f.x * minDim * 2.1;
+        const fy = cy + f.y * minDim * 2.1;
+        const r = f.r * minDim * (0.35 + 0.65 * local);
+
+        for (let k = 0; k < f.p; k++) {
+          const ang = (k / f.p) * Math.PI * 2;
+          offCtx.save();
+          offCtx.translate(fx, fy);
+          offCtx.rotate(ang);
+          offCtx.fillStyle = k % 2 === 0 ? "#f7f4ec" : "#e6e1d5";
+          offCtx.beginPath();
+          offCtx.ellipse(r * 0.68, 0, r * 0.56, r * 0.19, 0, 0, Math.PI * 2);
+          offCtx.fill();
+          offCtx.restore();
+        }
+
+        const cGrad = offCtx.createRadialGradient(fx, fy, r * 0.05, fx, fy, r * 0.36);
+        cGrad.addColorStop(0, "#ffe07d");
+        cGrad.addColorStop(1, "#c98a18");
+        offCtx.fillStyle = cGrad;
+        offCtx.beginPath();
+        offCtx.arc(fx, fy, r * 0.34, 0, Math.PI * 2);
+        offCtx.fill();
+      }
+
+      // Warm daylight / dusk tint
+      const warm = 1 - daylight;
+      offCtx.fillStyle = `rgba(255, 165, 85, ${warm * 0.28})`;
+      offCtx.fillRect(0, 0, w, h);
+
+      return offCtx.getImageData(0, 0, w, h);
+    }
+
+    function frame(now) {
+      if (playing) elapsed = (now - t0) / 1000;
+      const cycle = Math.min(1, (elapsed % 6.5) / 4.2);
+      const cell = Number(cellRange.value);
+      const bloom = Number(bloomRange.value) / 100;
+      const day = Number(dayRange.value) / 100;
+
+      const img = renderScene(cycle, day);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cols = Math.max(1, Math.floor(vw / cell));
+      const rows = Math.max(1, Math.floor(vh / cell));
+
+      ctx.fillStyle = "#08080a";
+      ctx.fillRect(0, 0, vw, vh);
+
+      // Bloom glow pass
+      if (bloom > 0.01) {
+        ctx.save();
+        ctx.filter = `blur(${Math.round(14 * bloom)}px) brightness(${1 + 0.55 * bloom})`;
+        ctx.globalAlpha = Math.min(0.85, 0.5 * bloom);
+        ctx.drawImage(off, 0, 0, vw, vh);
+        ctx.restore();
+      }
+
+      // Micro-ASCII pass
+      ctx.font = `700 ${cell}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+      ctx.textBaseline = "top";
+      let letterCount = 0;
+
+      const stepY = Math.max(1, Math.floor(rows / 220));
+      const stepX = Math.max(1, Math.floor(cols / 220));
+
+      for (let r = 0; r < rows; r += stepY) {
+        const sy = Math.min(img.height - 1, Math.floor(((r + 0.5) / rows) * img.height));
+        for (let c = 0; c < cols; c += stepX) {
+          const sx = Math.min(img.width - 1, Math.floor(((c + 0.5) / cols) * img.width));
+          const idx = (sy * img.width + sx) * 4;
+          const red = img.data[idx];
+          const green = img.data[idx + 1];
+          const blue = img.data[idx + 2];
+          const lum = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+          if (lum < 0.05) continue;
+
+          const word = WORDS[(r + c) % WORDS.length];
+          const ch = lum > 0.55
+            ? word[(c + r * 5) % word.length]
+            : EDGE_CHARS[Math.min(EDGE_CHARS.length - 1, Math.floor(lum * EDGE_CHARS.length * 1.6))];
+
+          const boost = 0.65 + 0.65 * day;
+          ctx.fillStyle = `rgb(${Math.min(255, Math.round(red * boost))},${Math.min(255, Math.round(green * boost))},${Math.min(255, Math.round(blue * boost))})`;
+          ctx.fillText(ch, c * cell, r * cell);
+          letterCount++;
+        }
+      }
+
+      hudStatus.textContent = `bloom ${Math.round(bloom * 100)}%   daylight ${Math.round(day * 100)}%`;
+      hudLetters.textContent = `letters ${letterCount.toLocaleString()}`;
+
+      requestAnimationFrame(frame);
+    }
+
+    document.getElementById("togglePlay").onclick = (e) => {
+      playing = !playing;
+      if (playing) t0 = performance.now() - elapsed * 1000;
+      e.target.textContent = playing ? "Pause" : "Play";
+    };
+    document.getElementById("replay").onclick = () => {
+      t0 = performance.now();
+      elapsed = 0;
+      playing = true;
+      document.getElementById("togglePlay").textContent = "Pause";
+    };
+    document.getElementById("snap").onclick = () => {
+      const a = document.createElement("a");
+      a.download = "daisy-ascii.png";
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    };
+    document.getElementById("hideUi").onclick = () => controls.classList.add("hidden");
+
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
